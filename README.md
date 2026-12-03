@@ -38,9 +38,10 @@ Cada conta tem a própria barra lateral e as próprias sessões. Para levar grup
 /acc compartilhar meu-grupo   # as outras contas recebem esse grupo e as sessões dele
 /acc grupos                   # mostra o que está configurado
 /acc parar meu-grupo          # para de compartilhar
+/acc aplicar                  # aplica agora na conta atual, sem trocar de conta
 ```
 
-A cópia acontece a cada troca de conta. Se a mesma sessão existe nas duas, vale a versão mais recente. Uma sessão apagada numa conta não volta pela cópia.
+A cópia acontece a cada troca de conta (ou com `/acc aplicar`). Se a mesma sessão existe nas duas, vale a versão mais recente. Uma sessão apagada numa conta não volta pela cópia.
 
 ## Regras importantes
 

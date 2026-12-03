@@ -8,6 +8,7 @@ import type { EngineInterface, Register } from 'claude-code'
 // /acc principal <perfil>    esse perfil recebe todos os grupos e sessões das outras contas
 // /acc compartilhar <grupo>  as outras contas também recebem esse grupo da barra lateral
 // /acc parar <grupo>         para de compartilhar esse grupo
+// /acc aplicar               aplica o compartilhamento na conta atual (fecha e reabre o app)
 //
 // Tudo é feito pelo bin/cdswap.ps1 deste plugin. O que fecha o app roda com -Detach,
 // num processo que sobrevive ao app fechar.
@@ -24,6 +25,7 @@ const HELP = [
   '  /acc principal <perfil>    esse perfil recebe tudo das outras contas',
   '  /acc compartilhar <grupo>  as outras contas também recebem esse grupo',
   '  /acc parar <grupo>         para de compartilhar esse grupo',
+  '  /acc aplicar               aplica o compartilhamento agora, sem trocar de conta',
   '',
   'Primeira vez:',
   '  1. /acc salvar pessoal      (com a primeira conta logada)',
@@ -122,6 +124,8 @@ export const register: Register = on => {
       case 'parar':
         if (!arg || !NAME.test(arg)) return answer('Use: /acc parar <nome do grupo>')
         return run(['unshare-group', arg], '')
+      case 'aplicar':
+        return run(['apply', '-Detach'], `Aplicando o compartilhamento na conta atual. ${CLOSES}`)
     }
 
     const target = profiles.find(p => p.num === verb) ?? profiles.find(p => p.name === verb)

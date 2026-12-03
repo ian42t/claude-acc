@@ -587,6 +587,29 @@ switch ($Command.ToLower()) {
         if (-not $NoRestart) { Start-App }
     }
 
+    'apply' {
+        # Applies the sharing settings to the account the app is in now, without switching:
+        # brings in what the other profiles share with it, then reopens the app.
+        $state = Get-State
+        if (-not (Get-Sub $state 'fullProfile')) { throw "Sharing is not set up. Run 'cdswap full <profile>' first." }
+        $cur = Get-AccountUuid (Read-JsonFile (Join-Path $DataDir 'config.json'))
+        $curName = Find-ProfileByUuid $cur
+        if (-not $curName) { throw "The app is not signed in to a saved profile." }
+        $wasRunning = Stop-App
+        $b = Backup-Current $DataDir 'before-apply'
+        try { Remove-SessionLinks } catch { Write-Warning "Could not undo the linked sessions folder: $($_.Exception.Message)" }
+        $isFull = $curName -eq [string](Get-Sub $state 'fullProfile')
+        foreach ($p in Get-Profiles) {
+            if ($p.Name -eq $curName) { continue }
+            $other = [string](Get-Sub (Read-JsonFile (Join-Path $p.FullName 'auth.json')) 'lastKnownAccountUuid')
+            try { Sync-Accounts $other $cur $isFull $state $b }
+            catch { Write-Warning "Could not sync from '$($p.Name)': $($_.Exception.Message)" }
+        }
+        Save-State $state
+        Write-Host "Applied the sharing settings to '$curName'."
+        if ($wasRunning -and -not $NoRestart) { Start-App }
+    }
+
     'unshare-sessions' {
         $wasRunning = Stop-App
         Remove-SessionLinks
@@ -656,6 +679,7 @@ cdswap - switch the Claude desktop app between accounts
   cdswap share-group <group>    the other profiles receive this sidebar group too
   cdswap unshare-group <group>  stop sharing that group
   cdswap groups                 show what is shared
+  cdswap apply                  apply the sharing to the current account now (reopens the app)
   cdswap unshare-sessions       undo the old linked sessions folder
   cdswap install                copy to ~\.local\bin with a cdswap.cmd shim
 
