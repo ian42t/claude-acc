@@ -1,0 +1,6 @@
+{
+  "name": "acc",
+  "version": "1.0.0",
+  "description": "/acc: switch the Claude desktop app between saved accounts on Windows, without logging out",
+  "author": { "name": "ian42t" }
+}
