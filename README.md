@@ -22,12 +22,12 @@ Depois, abra uma sessão nova no app e digite `/acc ajuda`.
 
 ## Primeira vez
 
-1. Com a primeira conta logada no app: `/acc salvar pessoal`
+1. Com a primeira conta logada no app, digite `/acc`. Ele pergunta se você quer salvar a conta, com que nome e com qual atalho (por exemplo `1`).
 2. `/acc sair`: vai para a tela de login **sem** fazer logout.
 3. Entre com a outra conta. Quando o navegador abrir, escolha **"Usar outra conta"**, senão o Google reaproveita a conta que já está logada.
-4. `/acc salvar trabalho`
+4. Digite `/acc` de novo e salve essa conta também (por exemplo com o atalho `2`).
 
-A partir daí, digite só `/acc` para abrir um menu: trocar de conta, compartilhar um grupo ou ver os grupos, tudo com um clique. Também dá para digitar direto: `/acc 1`, `/acc 2` (ou `/acc pessoal` / `/acc trabalho`).
+A partir daí, digite só `/acc` para abrir um menu: trocar de conta, compartilhar um grupo, mudar os atalhos ou ver os grupos, tudo com um clique. Também dá para digitar o atalho direto: `/acc 1`, `/acc 2`. A dica ao lado do `/acc` mostra o atalho de cada conta.
 
 ## Compartilhar grupos entre as contas (opcional)
 

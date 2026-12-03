@@ -207,6 +207,32 @@ function Find-ProfileByUuid([string] $uuid) {
     return $null
 }
 
+# Each profile is reached by a shortcut: its own one if set, else its cswap link, else its place in the list.
+function Get-ProfileKeys($state) {
+    $keys = [ordered]@{}
+    $i = 0
+    foreach ($p in Get-Profiles) {
+        $i++
+        $k = [string](Get-Sub (Get-Sub $state 'shortcuts') $p.Name)
+        if (-not $k) { $k = [string](Get-Sub (Get-Sub $state 'links') $p.Name) }
+        if (-not $k) { $k = [string]$i }
+        $keys[$p.Name] = $k
+    }
+    return $keys
+}
+function Set-Shortcut($state, [string] $profileName, [string] $key) {
+    if ($key -notmatch '^[A-Za-z0-9._-]{1,20}$') { throw "Shortcuts may only use letters, digits, '.', '_' and '-' (up to 20)." }
+    $keys = Get-ProfileKeys $state
+    foreach ($n in @($keys.Keys)) {
+        if ($n -ne $profileName -and $keys[$n] -ieq $key) { throw "'$key' is already the shortcut of '$n'." }
+    }
+    $sc = New-Dict
+    $old = Get-Sub $state 'shortcuts'
+    if ($old) { foreach ($k in @($old.Keys)) { if ($k -ne $profileName) { $sc[$k] = $old[$k] } } }
+    $sc[$profileName] = $key
+    $state['shortcuts'] = $sc
+}
+
 function Invoke-CliLink($state, [string] $profileName) {
     $links = $state['links']
     if (-not $links -or -not $links.ContainsKey($profileName)) { return }
@@ -541,9 +567,32 @@ switch ($Command.ToLower()) {
                    "Run 'cdswap clear' and, when the browser opens to sign in, pick the OTHER Google account " +
                    "(or 'Use another account'), then save again.")
         }
+        $state = Get-State
+        $isNew = -not (Test-Path (Join-Path $dest 'auth.json'))
+        $before = Get-ProfileKeys $state
+        if ($Target -and $Target -notmatch '^[A-Za-z0-9._-]{1,20}$') { throw "Shortcuts may only use letters, digits, '.', '_' and '-' (up to 20)." }
+        foreach ($n in @($before.Keys)) {
+            if ($n -ne $Name -and $Target -and $before[$n] -ieq $Target) { throw "'$Target' is already the shortcut of '$n'." }
+        }
         $wasRunning = Stop-App   # cookies are only consistent on disk once the app is closed
         $auth = Export-Auth $DataDir $dest
-        $state = Get-State; $state['active'] = $Name; Save-State $state
+        $state['active'] = $Name
+        if ($isNew) {
+            # a new profile shifts the places in the list: keep every other profile's shortcut as it was
+            $sc = New-Dict
+            $old = Get-Sub $state 'shortcuts'
+            if ($old) { foreach ($k in @($old.Keys)) { $sc[$k] = $old[$k] } }
+            foreach ($n in @($before.Keys)) { if (-not $sc.ContainsKey($n)) { $sc[$n] = $before[$n] } }
+            $key = $Target
+            if (-not $key) {
+                $used = @($before.Values)
+                $i = 1; while ($used -contains [string]$i) { $i++ }
+                $key = [string]$i
+            }
+            $sc[$Name] = $key
+            $state['shortcuts'] = $sc
+        } elseif ($Target) { Set-Shortcut $state $Name $Target }   # cdswap save <name> <shortcut>
+        Save-State $state
         Write-Host "Saved the current sign-in as '$Name'."
         if ($wasRunning -and -not $NoRestart) { Start-App }
     }
@@ -599,6 +648,17 @@ switch ($Command.ToLower()) {
         $cur = Get-AccountUuid (Read-JsonFile (Join-Path $DataDir 'config.json'))
         $state = Get-State
         $profiles = @(Get-Profiles)
+        if ($Json) {
+            $keys = Get-ProfileKeys $state
+            $items = New-Object System.Collections.ArrayList
+            foreach ($p in $profiles) {
+                $a = Read-JsonFile (Join-Path $p.FullName 'auth.json')
+                $null = $items.Add(@{ name = $p.Name; key = $keys[$p.Name]; active = ([bool]$cur -and [string](Get-Sub $a 'lastKnownAccountUuid') -eq $cur) })
+            }
+            $out = @{ signedIn = [bool]$cur; current = (Find-ProfileByUuid $cur); profiles = $items.ToArray() }
+            Write-Output ([regex]::Replace((New-Json).Serialize($out), '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value }))
+            break
+        }
         if (-not $profiles) { Write-Host "No saved profiles. Run 'cdswap save <name>' while signed in." ; break }
         foreach ($p in $profiles) {
             $a = Read-JsonFile (Join-Path $p.FullName 'auth.json')
@@ -630,6 +690,21 @@ switch ($Command.ToLower()) {
         if ($Target) { $state['links'][$Name] = $Target; Write-Host "'cdswap use $Name' will also run 'cswap switch $Target'." }
         else { $null = $state['links'].Remove($Name); Write-Host "Removed the cswap link for '$Name'." }
         Save-State $state
+    }
+
+    'shortcut' {
+        # cdswap shortcut <name> <key>   -> 'cdswap use <key>' and '/acc <key>' switch to <name>
+        # cdswap shortcut <name>         -> back to the default (cswap link, or place in the list)
+        Assert-Name $Name
+        if (-not (Test-Path (Join-Path $ProfilesDir "$Name\auth.json"))) { throw "No profile named '$Name'." }
+        $state = Get-State
+        if ($Target) { Set-Shortcut $state $Name $Target }
+        else {
+            $sc = Get-Sub $state 'shortcuts'
+            if ($sc -and $sc.ContainsKey($Name)) { $null = $sc.Remove($Name) }
+        }
+        Save-State $state
+        Write-Host ("'{0}' now has the shortcut '{1}'." -f $Name, (Get-ProfileKeys $state)[$Name])
     }
 
     'remove' {
@@ -764,6 +839,8 @@ cdswap - switch the Claude desktop app between accounts
   cdswap save <name>            save the current sign-in as <name>
   cdswap clear                  go to the sign-in screen WITHOUT logging out
   cdswap use <name>             switch the app to <name> (closes and reopens it)
+  cdswap save <name> <key>      save it and give it a shortcut for /acc
+  cdswap shortcut <name> [key]  set (or reset) the shortcut /acc uses for <name>
   cdswap link <name> <acct>     also run 'cswap switch <acct>' on 'use <name>'
   cdswap link <name>            remove that link
   cdswap remove <name>          delete a saved profile
