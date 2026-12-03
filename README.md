@@ -27,15 +27,15 @@ Depois, abra uma sessão nova no app e digite `/acc ajuda`.
 3. Entre com a outra conta. Quando o navegador abrir, escolha **"Usar outra conta"**, senão o Google reaproveita a conta que já está logada.
 4. `/acc salvar trabalho`
 
-A partir daí, use `/acc 1` e `/acc 2` (ou `/acc pessoal` / `/acc trabalho`). Só `/acc` lista as contas.
+A partir daí, digite só `/acc` para abrir um menu: trocar de conta, compartilhar um grupo ou ver os grupos, tudo com um clique. Também dá para digitar direto: `/acc 1`, `/acc 2` (ou `/acc pessoal` / `/acc trabalho`).
 
 ## Compartilhar grupos entre as contas (opcional)
 
-Cada conta tem a própria barra lateral e as próprias sessões. Um grupo que não está na lista fica só na conta em que está. Para levar um grupo de uma conta para a outra:
+Cada conta tem a própria barra lateral e as próprias sessões. Um grupo que não está na lista fica só na conta em que está. Para levar um grupo de uma conta para a outra, use `/acc share` (ou o menu do `/acc`): ele pergunta qual grupo e onde ele deve ficar. Ou digite direto:
 
 ```
-/acc compartilhar app-interno          # o grupo vai para todas as contas, nos dois sentidos
-/acc compartilhar projeto-cliente 2    # o grupo fica só na conta 2 e sai das outras
+/acc share app-interno todas           # o grupo fica em todas as contas, nos dois sentidos
+/acc share projeto-cliente 2           # o grupo fica só na conta 2 e sai das outras
 /acc grupos                            # mostra o que está configurado
 /acc parar app-interno                 # para de compartilhar
 /acc aplicar                           # aplica agora na conta atual, sem trocar de conta
@@ -47,7 +47,7 @@ A cópia acontece a cada troca de conta (ou com `/acc aplicar`). Se a mesma sess
 
 Uma sessão aberta numa conta é processada nessa conta: o conteúdo vai para a Anthropic sob os termos dela. Numa conta pessoal valem os termos de consumidor e as configurações de privacidade dela, e não os da conta da empresa. Por isso:
 
-- Grupos com dados de clientes: compartilhe **só com a conta da empresa** (`/acc compartilhar <grupo> <conta da empresa>`), ou não compartilhe.
+- Grupos com dados de clientes: compartilhe **só com a conta da empresa** (`/acc share <grupo> <conta da empresa>`), ou não compartilhe.
 - Compartilhe nos dois sentidos só projetos sem dados reais de clientes.
 - Antes de usar, confira com a TI da sua empresa se misturar contas no mesmo PC é permitido.
 

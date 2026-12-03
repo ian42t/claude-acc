@@ -33,6 +33,7 @@ param(
     [switch] $NoRestart,
     [switch] $Force,
     [switch] $Detach,      # run the command in a process of its own that outlives the app
+    [switch] $Json,        # 'groups' and 'list' print JSON (for the /acc menu)
     [int]    $Delay = 0    # seconds to wait before starting (used by -Detach)
 )
 
@@ -690,6 +691,23 @@ switch ($Command.ToLower()) {
 
     'groups' {
         $share = Get-Share (Get-State)
+        if ($Json) {
+            $cfgPath = Join-Path $DataDir 'claude_desktop_config.json'
+            $cur = Get-AccountUuid (Read-JsonFile (Join-Path $DataDir 'config.json'))
+            $names = New-Object System.Collections.ArrayList
+            if ($cur -and (Test-Path $cfgPath)) {
+                $prefs = Get-Sub (Get-Sub (Read-JsonFile $cfgPath) 'preferences') 'epitaxyPrefs'
+                $scope = Get-ScopeKey $prefs $cur
+                foreach ($g in @(Get-Sub (Get-Sub (Get-Sub $prefs 'dframe-group-scopes') $scope) 'groups')) {
+                    if ($g -and -not $names.Contains([string]$g['name'])) { $null = $names.Add([string]$g['name']) }
+                }
+            }
+            $out = @{ profile = (Find-ProfileByUuid $cur); groups = $names.ToArray(); share = $share }
+            # ASCII only, so names with accents survive the console's code page
+            $text = [regex]::Replace((New-Json).Serialize($out), '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+            Write-Output $text
+            break
+        }
         if (-not $share.Count) { Write-Host "No group is shared. Each account keeps its own sidebar." }
         foreach ($k in @($share.Keys)) {
             $t = [string]$share[$k]
