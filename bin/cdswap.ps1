@@ -107,6 +107,7 @@ function Stop-App {
         Start-Sleep -Milliseconds 200
         Get-AppProcesses | Stop-Process -Force -ErrorAction SilentlyContinue
     }
+    $script:AppClosed = $true   # from here on, an error still reopens the app (see the trap)
     if (Get-AppProcesses) { throw "The Claude desktop app is still running. Quit it from the tray icon and try again." }
     Start-Sleep -Milliseconds 300   # let file handles go
     Write-Host ("App closed in {0:N1} s." -f $sw.Elapsed.TotalSeconds)
@@ -212,7 +213,14 @@ function Invoke-CliLink($state, [string] $profileName) {
     if ($env:CDSWAP_NO_APP) { Write-Host "(test) would run: cswap switch $acct"; return }
     if (-not (Get-Command cswap -ErrorAction SilentlyContinue)) { Write-Warning "Linked to cswap account '$acct' but cswap is not on PATH."; return }
     Write-Host "Switching Claude Code CLI too: cswap switch $acct"
-    & cswap switch $acct
+    # cswap writes notices (like "a newer version is available") to stderr. Under -Detach the
+    # output is redirected, and PowerShell 5.1 would then treat any stderr line as a fatal error.
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        & cswap switch $acct 2>&1 | ForEach-Object { Write-Host "  $_" }
+        if ($LASTEXITCODE) { Write-Warning "cswap switch $acct exited with code $LASTEXITCODE." }
+    } catch { Write-Warning "cswap switch $acct failed: $($_.Exception.Message)" }
+    finally { $ErrorActionPreference = $old }
 }
 
 # ---------------------------------------------------------------- sidebar layout
@@ -480,7 +488,15 @@ function Sync-Accounts([string] $leaveAcct, [string] $enterAcct, [string] $enter
 
 # ---------------------------------------------------------------- commands
 
-trap { Write-Host "cdswap: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+$script:AppClosed = $false
+trap {
+    Write-Host "cdswap: $($_.Exception.Message)" -ForegroundColor Red
+    # never leave the app closed because something failed after closing it
+    if ($script:AppClosed -and -not $NoRestart) {
+        try { Start-App } catch { Write-Host "Could not reopen the app: $($_.Exception.Message)" }
+    }
+    exit 1
+}
 
 if ($Detach) {
     # Started from inside the Claude app, a child process would die with the app.
