@@ -45,7 +45,7 @@ $Home_      = if ($env:CDSWAP_HOME) { $env:CDSWAP_HOME } else { Join-Path $env:U
 $ProfilesDir = Join-Path $Home_ 'profiles'
 $BackupsDir = Join-Path $Home_ 'backups'
 $StateFile  = Join-Path $Home_ 'state.json'
-$KeepBackups = 15
+$KeepBackups = 5   # each backup holds a copy of the sign-in, so keep few
 
 # ---------------------------------------------------------------- helpers
 
@@ -246,7 +246,8 @@ function Get-ScopeKey($prefs, [string] $acct) {
 }
 
 function Copy-Deep($x) { (New-Json).DeserializeObject((New-Json).Serialize($x)) }
-function New-Dict { New-Object 'System.Collections.Generic.Dictionary[string,object]' }
+# (New-Object would wrap it in a PSObject, which the JSON writer cannot serialize)
+function New-Dict { return ,([System.Collections.Generic.Dictionary[string,object]]::new()) }
 function Get-Sub($dict, [string] $key) {
     if ($null -ne $dict -and $dict.ContainsKey($key)) { return $dict[$key] }
     return $null
@@ -285,14 +286,30 @@ function Remove-SessionLinks {
     }
 }
 
-# Copies sessions and sidebar groups from the account being left to the one being entered.
-#  - entering the "full" profile: everything comes along (all groups, all sessions)
-#  - entering any other profile: only the groups named in sharedGroups, and their sessions
+# Which sidebar groups are shared, and with whom: group name -> profile name, or '*' for every profile.
+function Get-Share($state) {
+    $share = Get-Sub $state 'share'
+    if ($null -eq $share) {
+        $share = New-Dict
+        foreach ($g in @(Get-Sub $state 'sharedGroups')) { if ($g) { $share[[string]$g] = '*' } }   # older state files
+    }
+    return ,$share
+}
+function Get-ShareTarget($share, [string] $group) {
+    foreach ($k in @($share.Keys)) { if ($k -ieq $group) { return [string]$share[$k] } }
+    return $null
+}
+
+# Copies shared sidebar groups, and their sessions, from the account being left to the one being entered.
+#  - a group shared with '*' goes to every profile, both ways
+#  - a group shared with one profile goes only there, and leaves the other profiles: its session
+#    files are moved to ~\.claude-desktop-swap\moved, never deleted
+#  - a group that is not shared stays in the account it is in
 # A session the entering account deleted (deleted_<id> marker) is never brought back.
-function Sync-Accounts([string] $leaveAcct, [string] $enterAcct, [bool] $enterIsFull, $state, [string] $backupDir) {
-    $full = [string](Get-Sub $state 'fullProfile')
-    if (-not $full) { return }   # sharing not set up
-    $shared = @(Get-Sub $state 'sharedGroups') | Where-Object { $_ } | ForEach-Object { [string]$_ }
+function Sync-Accounts([string] $leaveAcct, [string] $enterAcct, [string] $enterName, $state, [string] $backupDir) {
+    $share = Get-Share $state
+    if (-not $share.Count) { return }   # sharing not set up
+    $shared = @($share.Keys)
     $path = Join-Path $DataDir 'claude_desktop_config.json'
     if (-not $leaveAcct -or -not $enterAcct -or $leaveAcct -eq $enterAcct -or -not (Test-Path $path)) { return }
     $cfg = Read-JsonFile $path
@@ -315,7 +332,11 @@ function Sync-Accounts([string] $leaveAcct, [string] $enterAcct, [bool] $enterIs
 
     # which groups travel
     $lgroups = Select-List (Get-Sub $Lg 'groups') { $true }
-    $move = Select-List $lgroups { param($g) $enterIsFull -or ($shared -contains [string]$g['name']) }
+    $move = Select-List $lgroups {
+        param($g)
+        $t = Get-ShareTarget $share ([string]$g['name'])
+        $t -eq '*' -or ($t -and $t -ieq $enterName)
+    }
     $ids = @($move | ForEach-Object { [string]$_['id'] })
 
     # group definitions
@@ -333,9 +354,7 @@ function Sync-Accounts([string] $leaveAcct, [string] $enterAcct, [bool] $enterIs
     $Ldir = Get-SessionsDir $Ls; $Edir = Get-SessionsDir $Es
     $null = New-Item -ItemType Directory -Force $Edir
     $names = @()
-    if ($enterIsFull) {
-        if (Test-Path $Ldir) { $names = @(Get-ChildItem -LiteralPath $Ldir -File -Filter 'local_*.json' | ForEach-Object Name) }
-    } elseif ($Lassign) {
+    if ($Lassign) {
         foreach ($k in @($Lassign.Keys)) {
             if ($ids -contains [string]$Lassign[$k] -and $k -like 'code:local_*') { $names += ($k.Substring(5) + '.json') }
         }
@@ -385,9 +404,48 @@ function Sync-Accounts([string] $leaveAcct, [string] $enterAcct, [bool] $enterIs
         }
     }
 
+    # a group shared with one profile only lives there: take it out of the account being left
+    $onlyIds = @(foreach ($g in $move) { if ((Get-ShareTarget $share ([string]$g['name'])) -ne '*') { [string]$g['id'] } })
+    $movedFiles = 0
+    if ($onlyIds.Count -and $Lg) {
+        $keys = @()
+        if ($Lassign) { $keys = @(foreach ($k in @($Lassign.Keys)) { if ($onlyIds -contains [string]$Lassign[$k]) { $k } }) }
+        # only if every session file of those groups got to the account entered (or was deleted there)
+        $missing = @(foreach ($k in $keys) {
+            if ($k -notlike 'code:local_*') { continue }
+            $n = $k.Substring(5) + '.json'; $id = $k.Substring(11)
+            if ((Test-Path -LiteralPath (Join-Path $Ldir $n)) -and
+                -not (Test-Path -LiteralPath (Join-Path $Edir $n)) -and
+                -not (Test-Path -LiteralPath (Join-Path $Edir "deleted_$id"))) { $n }
+        })
+        if ($missing.Count) {
+            Write-Warning "Kept the groups in the account left too: $($missing.Count) session file(s) were not copied."
+        } else {
+            $keep = Join-Path $Home_ ('moved\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '\' + ($Ls -replace '/', '\'))
+            foreach ($k in $keys) {
+                $null = $Lassign.Remove($k)
+                if ($k -notlike 'code:local_*') { continue }
+                $src = Join-Path $Ldir ($k.Substring(5) + '.json')
+                if (Test-Path -LiteralPath $src) {
+                    $null = New-Item -ItemType Directory -Force $keep
+                    Move-Item -LiteralPath $src -Destination $keep -Force
+                    $movedFiles++
+                }
+            }
+            $Lg['groups'] = Select-List (Get-Sub $Lg 'groups') { param($g) $onlyIds -notcontains [string]$g['id'] }
+            $o = Get-Sub $Lg 'order'
+            if ($o) { foreach ($id in $onlyIds) { if ($o.ContainsKey($id)) { $null = $o.Remove($id) } } }
+            if ($Lc -and $Lc.ContainsKey('sections')) {
+                $Lc['sections'] = Select-List $Lc['sections'] { param($s) $onlyIds -notcontains [string]$s['id'] }
+            }
+            Write-Host "Took $($onlyIds.Count) group(s) out of the account left ($movedFiles session file(s) kept in $keep)."
+        }
+    }
+
     # one time: the old full layout copy left every group in the other accounts; keep only the shared ones there
     $migrated = $false
-    if (-not (Get-Sub $state 'groupsMigrated')) {
+    $full = [string](Get-Sub $state 'fullProfile')
+    if ($full -and -not (Get-Sub $state 'groupsMigrated')) {
         $fullAuth = Join-Path $ProfilesDir "$full\auth.json"
         $fullAcct = if (Test-Path $fullAuth) { [string](Get-Sub (Read-JsonFile $fullAuth) 'lastKnownAccountUuid') } else { $null }
         $fullScope = Get-ScopeKey $prefs $fullAcct
@@ -417,8 +475,7 @@ function Sync-Accounts([string] $leaveAcct, [string] $enterAcct, [bool] $enterIs
 
     Write-JsonFile $path $cfg
     if ($migrated) { $state['groupsMigrated'] = $true }
-    $what = if ($enterIsFull) { 'everything' } else { "groups: $($shared -join ', ')" }
-    Write-Host "Synced $what -> $($ids.Count) group(s), $copiedFiles session file(s) copied."
+    Write-Host "Synced into '$enterName': $($ids.Count) shared group(s), $copiedFiles session file(s) copied."
 }
 
 # ---------------------------------------------------------------- commands
@@ -493,7 +550,7 @@ switch ($Command.ToLower()) {
         $toAuth = Read-JsonFile (Join-Path $src 'auth.json')
         $toUuid = if ($toAuth.ContainsKey('lastKnownAccountUuid')) { [string]$toAuth['lastKnownAccountUuid'] } else { $null }
         try { Remove-SessionLinks } catch { Write-Warning "Could not undo the linked sessions folder: $($_.Exception.Message)" }
-        try { Sync-Accounts $cur $toUuid ($Name -eq [string](Get-Sub $state 'fullProfile')) $state $b }
+        try { Sync-Accounts $cur $toUuid $Name $state $b }
         catch { Write-Warning "Could not sync sessions and groups: $($_.Exception.Message)" }
         Import-Auth $DataDir $src
         $state['active'] = $Name; Save-State $state
@@ -591,18 +648,17 @@ switch ($Command.ToLower()) {
         # Applies the sharing settings to the account the app is in now, without switching:
         # brings in what the other profiles share with it, then reopens the app.
         $state = Get-State
-        if (-not (Get-Sub $state 'fullProfile')) { throw "Sharing is not set up. Run 'cdswap full <profile>' first." }
+        if (-not (Get-Share $state).Count) { throw "No group is shared. Run 'cdswap share-group <group> [profile]' first." }
         $cur = Get-AccountUuid (Read-JsonFile (Join-Path $DataDir 'config.json'))
         $curName = Find-ProfileByUuid $cur
         if (-not $curName) { throw "The app is not signed in to a saved profile." }
         $wasRunning = Stop-App
         $b = Backup-Current $DataDir 'before-apply'
         try { Remove-SessionLinks } catch { Write-Warning "Could not undo the linked sessions folder: $($_.Exception.Message)" }
-        $isFull = $curName -eq [string](Get-Sub $state 'fullProfile')
         foreach ($p in Get-Profiles) {
             if ($p.Name -eq $curName) { continue }
             $other = [string](Get-Sub (Read-JsonFile (Join-Path $p.FullName 'auth.json')) 'lastKnownAccountUuid')
-            try { Sync-Accounts $other $cur $isFull $state $b }
+            try { Sync-Accounts $other $cur $curName $state $b }
             catch { Write-Warning "Could not sync from '$($p.Name)': $($_.Exception.Message)" }
         }
         Save-State $state
@@ -617,37 +673,40 @@ switch ($Command.ToLower()) {
     }
 
     'groups' {
-        $state = Get-State
-        $full = [string](Get-Sub $state 'fullProfile')
-        $shared = @(Get-Sub $state 'sharedGroups') | Where-Object { $_ }
-        Write-Host ("Gets everything : {0}" -f $(if ($full) { $full } else { '(not set: cdswap full <profile>)' }))
-        Write-Host ("Shared groups   : {0}" -f $(if ($shared) { $shared -join ', ' } else { '(none)' }))
-        $cfgPath = Join-Path $DataDir 'claude_desktop_config.json'
-        if ($full -and (Test-Path $cfgPath) -and (Test-Path (Join-Path $ProfilesDir "$full\auth.json"))) {
-            $prefs = Get-Sub (Get-Sub (Read-JsonFile $cfgPath) 'preferences') 'epitaxyPrefs'
-            $acct = [string](Get-Sub (Read-JsonFile (Join-Path $ProfilesDir "$full\auth.json")) 'lastKnownAccountUuid')
-            $scope = Get-ScopeKey $prefs $acct
-            $names = @(@(Get-Sub (Get-Sub (Get-Sub $prefs 'dframe-group-scopes') $scope) 'groups') | Where-Object { $_ } | ForEach-Object { [string]$_['name'] })
-            Write-Host ("Groups in '{0}'  : {1}" -f $full, ($names -join ', '))
+        $share = Get-Share (Get-State)
+        if (-not $share.Count) { Write-Host "No group is shared. Each account keeps its own sidebar." }
+        foreach ($k in @($share.Keys)) {
+            $t = [string]$share[$k]
+            Write-Host ("  {0,-20} {1}" -f $k, $(if ($t -eq '*') { 'all accounts (both ways)' } else { "only '$t' (moves there)" }))
         }
-        Write-Host "Changes apply on the next 'cdswap use'."
-    }
-
-    'full' {
-        Assert-Name $Name
-        if (-not (Test-Path (Join-Path $ProfilesDir "$Name\auth.json"))) { throw "No profile named '$Name'." }
-        $state = Get-State; $state['fullProfile'] = $Name; Save-State $state
-        Write-Host "'$Name' now receives every group and session from the other accounts."
+        $cfgPath = Join-Path $DataDir 'claude_desktop_config.json'
+        $cur = Get-AccountUuid (Read-JsonFile (Join-Path $DataDir 'config.json'))
+        if ($cur -and (Test-Path $cfgPath)) {
+            $prefs = Get-Sub (Get-Sub (Read-JsonFile $cfgPath) 'preferences') 'epitaxyPrefs'
+            $scope = Get-ScopeKey $prefs $cur
+            $names = @(@(Get-Sub (Get-Sub (Get-Sub $prefs 'dframe-group-scopes') $scope) 'groups') | Where-Object { $_ } | ForEach-Object { [string]$_['name'] })
+            Write-Host ("Groups in the current account: {0}" -f $(if ($names) { $names -join ', ' } else { '(none)' }))
+        }
+        Write-Host "Changes apply on the next 'cdswap use' or 'cdswap apply'."
     }
 
     { $_ -in 'share-group', 'unshare-group' } {
-        if (-not $Name) { throw "Give a group name, e.g. 'cdswap $Command cob'." }
+        if (-not $Name) { throw "Give a group name, e.g. 'cdswap $Command my-group'." }
+        if ($Name -notmatch '^[A-Za-z0-9._-]+$') { throw "Group names may only use letters, digits, '.', '_' and '-'." }
+        $to = if ($Target) { $Target } else { '*' }
+        if ($to -ne '*' -and -not (Test-Path (Join-Path $ProfilesDir "$to\auth.json"))) { throw "No profile named '$to'." }
         $state = Get-State
-        $list = New-Object System.Collections.ArrayList
-        foreach ($g in @(Get-Sub $state 'sharedGroups')) { if ($g -and $g -ne $Name) { $null = $list.Add([string]$g) } }
-        if ($Command -eq 'share-group') { $null = $list.Add($Name) }
-        $state['sharedGroups'] = $list.ToArray(); Save-State $state
-        Write-Host ("Shared groups: {0}" -f $(if ($list.Count) { $list -join ', ' } else { '(none)' }))
+        $old = Get-Share $state
+        $share = New-Dict
+        foreach ($k in @($old.Keys)) { if ($k -ine $Name) { $share[$k] = $old[$k] } }
+        if ($Command -eq 'share-group') { $share[$Name] = $to }
+        $state['share'] = $share
+        if ($state.ContainsKey('sharedGroups')) { $null = $state.Remove('sharedGroups') }
+        Save-State $state
+        if ($Command -eq 'share-group') {
+            if ($to -eq '*') { Write-Host "'$Name' is shared with every account, both ways." }
+            else { Write-Host "'$Name' goes only to '$to', and leaves the other accounts (their copies are kept in ~\.claude-desktop-swap\moved)." }
+        } else { Write-Host "'$Name' is no longer shared. Each account keeps what it has." }
     }
 
     'install' {
@@ -675,8 +734,9 @@ cdswap - switch the Claude desktop app between accounts
   cdswap link <name>            remove that link
   cdswap remove <name>          delete a saved profile
   cdswap restore [backup]       list backups / put one back
-  cdswap full <name>            <name> receives every group and session of the others
-  cdswap share-group <group>    the other profiles receive this sidebar group too
+  cdswap share-group <group>    share this sidebar group (and its sessions) with every account
+  cdswap share-group <group> <name>
+                                this group goes only to <name> and leaves the other accounts
   cdswap unshare-group <group>  stop sharing that group
   cdswap groups                 show what is shared
   cdswap apply                  apply the sharing to the current account now (reopens the app)

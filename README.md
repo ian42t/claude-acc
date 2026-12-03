@@ -31,17 +31,25 @@ A partir daí, use `/acc 1` e `/acc 2` (ou `/acc pessoal` / `/acc trabalho`). S�
 
 ## Compartilhar grupos entre as contas (opcional)
 
-Cada conta tem a própria barra lateral e as próprias sessões. Para levar grupos de uma conta para a outra:
+Cada conta tem a própria barra lateral e as próprias sessões. Um grupo que não está na lista fica só na conta em que está. Para levar um grupo de uma conta para a outra:
 
 ```
-/acc principal pessoal        # esse perfil recebe tudo o que é feito nas outras contas
-/acc compartilhar meu-grupo   # as outras contas recebem esse grupo e as sessões dele
-/acc grupos                   # mostra o que está configurado
-/acc parar meu-grupo          # para de compartilhar
-/acc aplicar                  # aplica agora na conta atual, sem trocar de conta
+/acc compartilhar app-interno          # o grupo vai para todas as contas, nos dois sentidos
+/acc compartilhar projeto-cliente 2    # o grupo fica só na conta 2 e sai das outras
+/acc grupos                            # mostra o que está configurado
+/acc parar app-interno                 # para de compartilhar
+/acc aplicar                           # aplica agora na conta atual, sem trocar de conta
 ```
 
-A cópia acontece a cada troca de conta (ou com `/acc aplicar`). Se a mesma sessão existe nas duas, vale a versão mais recente. Uma sessão apagada numa conta não volta pela cópia.
+A cópia acontece a cada troca de conta (ou com `/acc aplicar`). Se a mesma sessão existe nas duas, vale a versão mais recente. Uma sessão apagada numa conta não volta pela cópia. Quando um grupo sai de uma conta, os arquivos das sessões dele são movidos para `%USERPROFILE%\.claude-desktop-swap\moved`, nunca apagados.
+
+### Dados de clientes
+
+Uma sessão aberta numa conta é processada nessa conta: o conteúdo vai para a Anthropic sob os termos dela. Numa conta pessoal valem os termos de consumidor e as configurações de privacidade dela, e não os da conta da empresa. Por isso:
+
+- Grupos com dados de clientes: compartilhe **só com a conta da empresa** (`/acc compartilhar <grupo> <conta da empresa>`), ou não compartilhe.
+- Compartilhe nos dois sentidos só projetos sem dados reais de clientes.
+- Antes de usar, confira com a TI da sua empresa se misturar contas no mesmo PC é permitido.
 
 ## Regras importantes
 

@@ -5,8 +5,8 @@ import type { EngineInterface, Register } from 'claude-code'
 // /acc salvar <perfil>       salva a conta em que o app está agora
 // /acc sair                  volta para a tela de login SEM fazer logout
 // /acc grupos                mostra o que é compartilhado entre as contas
-// /acc principal <perfil>    esse perfil recebe todos os grupos e sessões das outras contas
-// /acc compartilhar <grupo>  as outras contas também recebem esse grupo da barra lateral
+// /acc compartilhar <grupo>          o grupo da barra lateral vai para todas as contas
+// /acc compartilhar <grupo> <conta>  o grupo fica só nessa conta e sai das outras
 // /acc parar <grupo>         para de compartilhar esse grupo
 // /acc aplicar               aplica o compartilhamento na conta atual (fecha e reabre o app)
 //
@@ -22,8 +22,9 @@ const HELP = [
   '  /acc salvar <perfil>       salva a conta em que o app está agora',
   '  /acc sair                  vai para a tela de login sem fazer logout',
   '  /acc grupos                mostra o que é compartilhado',
-  '  /acc principal <perfil>    esse perfil recebe tudo das outras contas',
-  '  /acc compartilhar <grupo>  as outras contas também recebem esse grupo',
+  '  /acc compartilhar <grupo>  o grupo vai para todas as contas, nos dois sentidos',
+  '  /acc compartilhar <grupo> <conta>',
+  '                             o grupo fica só nessa conta e sai das outras',
   '  /acc parar <grupo>         para de compartilhar esse grupo',
   '  /acc aplicar               aplica o compartilhamento agora, sem trocar de conta',
   '',
@@ -80,7 +81,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'acc' }, async ($, e) => {
     const answer = (text: string) => ({ text, isTextDisplayOnly: true as const })
-    const [verb = '', arg = ''] = e.args.trim().split(/\s+/)
+    const [verb = '', arg = '', to = ''] = e.args.trim().split(/\s+/)
     const run = async (args: string[], after: string) => {
       const r = await cdswap($, args)
       if (r.exitCode !== 0) return answer(`Falhou: ${clean(r.stdout + r.stderr)}`)
@@ -114,13 +115,14 @@ export const register: Register = on => {
         }
         return run(['clear', '-Detach'], `Indo para a tela de login sem fazer logout. ${CLOSES}\nDepois de entrar com a outra conta, rode /acc salvar <perfil>.`)
       }
-      case 'principal':
-        if (!profiles.some(p => p.name === arg)) return answer(`Não existe o perfil '${arg}'.`)
-        return run(['full', arg], '')
-      case 'compartilhar':
-        if (!arg) return answer('Use: /acc compartilhar <nome do grupo da barra lateral>')
+      case 'compartilhar': {
+        if (!arg) return answer('Use: /acc compartilhar <grupo> [conta]')
         if (!NAME.test(arg)) return answer('Nome de grupo inválido (use letras, números, ".", "_" ou "-").')
-        return run(['share-group', arg], '')
+        if (!to) return run(['share-group', arg], `O grupo '${arg}' agora vai para todas as contas, nos dois sentidos. Vale na próxima troca (ou /acc aplicar).`)
+        const dest = profiles.find(p => p.num === to) ?? profiles.find(p => p.name === to)
+        if (!dest) return answer(`Não existe a conta '${to}'.`)
+        return run(['share-group', arg, dest.name], `O grupo '${arg}' agora fica só na conta ${dest.num} (${dest.name}) e sai das outras (os arquivos ficam guardados em ~\\.claude-desktop-swap\\moved). Vale na próxima troca (ou /acc aplicar).`)
+      }
       case 'parar':
         if (!arg || !NAME.test(arg)) return answer('Use: /acc parar <nome do grupo>')
         return run(['unshare-group', arg], '')
